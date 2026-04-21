@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>NetFlow DDoS 实时监测系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <style>
+        body { font-family: 'Courier New', Consolas, monospace; background-color: #0b0e14; color: #d4d4d4; margin: 0; padding: 20px; }
+        .header { text-align: center; color: #00ffcc; margin-bottom: 30px; text-shadow: 0 0 15px #00ffcc; letter-spacing: 2px; }
+        .tab-nav { display: flex; gap: 0; margin-bottom: 25px; border-bottom: 2px solid #1f2937; }
+        .tab-btn { 
+            background: #151921; color: #6b7280; border: none; padding: 12px 30px; 
+            cursor: pointer; font-size: 15px; font-weight: bold; border-radius: 8px 8px 0 0;
+            transition: all 0.3s; font-family: inherit;
+        }
+        .tab-btn:hover { color: #fff; }
+        .tab-btn.active { background: #1f2937; color: #00ffcc; border-bottom: 2px solid #00ffcc; }
+        .container { display: grid; grid-template-columns: 1.5fr 1fr; gap: 25px; }
+        
+        /* 🚨 新增：离线面板单独使用 1:1 等宽布局，让图表更舒展 */
+        #offline-panel.container { grid-template-columns: 1fr 1.2fr; }
+        
+        .panel { background: #151921; padding: 20px; border-radius: 8px; border: 1px solid #1f2937; box-shadow: 0 0 20px rgba(0,255,204,0.05); }
+        h3 { margin-top: 0; color: #fff; border-bottom: 1px solid #1f2937; padding-bottom: 10px; font-size: 16px; }
+        .attack-log { max-height: 600px; overflow-y: auto; }
+        .attack-log::-webkit-scrollbar { width: 6px; }
+        .attack-log::-webkit-scrollbar-thumb { background: #1f2937; border-radius: 3px; }
+        .attack-item { background: #0b0e14; margin-bottom: 8px; padding: 12px; border-left: 4px solid #6b7280; color: #d4d4d4; font-size: 13px; border-radius: 0 4px 4px 0; animation: slideIn 0.3s; }
+        .level-Confirmed { border-left-color: #ef4444; box-shadow: inset 0 0 10px rgba(239,68,68,0.1); }
+        .level-Suspected { border-left-color: #f59e0b; }
+        .atk-type { font-weight: bold; font-size: 15px; margin-right: 10px; }
+        .type-Syn { color: #ef4444; }
+        .type-UDP-Flood { color: #3b82f6; }
+        .type-UDP-Amplification { color: #8b5cf6; }
+        .type-Suspected { color: #f59e0b; }
+        .badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: bold; }
+        .badge-Confirmed { background: rgba(239,68,68,0.2); color: #ef4444; }
+        .badge-Suspected { background: rgba(245,158,11,0.2); color: #f59e0b; }
+        .upload-box { margin-bottom: 20px; padding: 15px; background: #0b0e14; border: 1px dashed #1f2937; border-radius: 8px; }
+        input[type="file"] { color: #d4d4d4; font-size: 13px; font-family: inherit; }
+        button.submit-btn { background: #00ffcc; color: #0b0e14; border: none; padding: 8px 20px; border-radius: 4px; cursor: pointer; font-weight: bold; font-family: inherit; transition: 0.2s; }
+        button.submit-btn:hover { background: #00e6b4; box-shadow: 0 0 10px #00ffcc; }
+        .panel-container { display: none; }
+        .panel-container.active { display: grid; }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+    </style>
+</head>
+<body>
+    <div class="header"><h1>[ DDoS NetFlow Threat Monitor ]</h1></div>
+    <div class="tab-nav">
+        <button class="tab-btn active" onclick="switchTab('realtime', this)">◉ 实时流量监测</button>
+        <button class="tab-btn" onclick="switchTab('offline', this)">◎ 离线文件分析</button>
+    </div>
+
+    <div id="realtime-panel" class="container panel-container active">
+        <div class="panel">
+            <h3>🚨 Threat Events Stream</h3>
+            <div id="realtime-log" class="attack-log"><div style="color: #6b7280; text-align: center; margin-top: 100px;">Waiting for NetFlow Stream...</div></div>
+        </div>
+        <div class="panel">
+            <!-- 实时面板图表高度保持 320px -->
+            <div id="rt-pie-chart" style="width:100%; height:320px;"></div>
+            <div id="rt-bar-chart" style="width:100%; height:320px; margin-top:15px;"></div>
+        </div>
+    </div>
+
+    <div id="offline-panel" class="container panel-container">
+        <div class="panel">
+            <div class="upload-box">
+                <h3 style="border:none; margin:0 0 15px 0;">📁 Upload CICDDoS CSV</h3>
+                <form id="upload-form" style="display: flex; gap: 15px; align-items: center;">
+                    <input type="file" name="file" accept=".csv" required>
+                    <button type="submit" class="submit-btn">ANALYZE</button>
+                </form>
+                <div id="batch-result" style="margin-top: 10px; color: #00ffcc; font-size: 13px;"></div>
+            </div>
+            <h3 style="margin-top: 20px;">🚨 Offline Threat Events</h3>
+            <div id="offline-log" class="attack-log"><div style="color: #6b7280; text-align: center; margin-top: 50px;">No data uploaded</div></div>
+        </div>
+        <div class="panel">
+            <!-- 🚨 离线面板图表高度增加至 380px，配合等宽布局，不再拥挤 -->
+            <div id="off-pie-chart" style="width:100%; height:380px;"></div>
+            <div id="off-bar-chart" style="width:100%; height:380px; margin-top:15px;"></div>
+        </div>
+    </div>
+    <script>
+        var rtPieChart = echarts.init(document.getElementById('rt-pie-chart'), 'dark');
+        var rtBarChart = echarts.init(document.getElementById('rt-bar-chart'), 'dark');
+        var offPieChart = echarts.init(document.getElementById('off-pie-chart'), 'dark');
+        var offBarChart = echarts.init(document.getElementById('off-bar-chart'), 'dark');
+
+        function renderCharts(pieChart, barChart, stats, titlePrefix) {
+            var data = [];
+            for (var key in stats) { if(stats[key] > 0) data.push({name: key, value: stats[key]}); }
+            pieChart.setOption({
+                title: { text: titlePrefix + ' Attack Distribution', left: 'center', textStyle: {color: '#fff', fontSize: 14} },
+                tooltip: { trigger: 'item' },
+                series: [{ type: 'pie', radius: ['45%', '70%'], data: data, itemStyle: { borderColor: '#151921', borderWidth: 2 } }]
+            });
+            barChart.setOption({
+                title: { text: titlePrefix + ' Traffic Volume', left: 'center', textStyle: {color: '#fff', fontSize: 14} },
+                tooltip: { trigger: 'axis' },
+                xAxis: { type: 'category', data: Object.keys(stats), axisLabel: {color: '#6b7280', interval: 0, rotate: 20, fontSize: 11} },
+                yAxis: { type: 'value', axisLabel: {color: '#6b7280'}, splitLine: {lineStyle: {color: '#1f2937'}} },
+                series: [{ data: Object.values(stats), type: 'bar', itemStyle: {color: '#00ffcc', borderRadius: [4, 4, 0, 0]} }]
+            });
+        }
+
+        var pollingInterval = null;
+        function switchTab(mode, btnElement) {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            btnElement.classList.add('active');
+            document.querySelectorAll('.panel-container').forEach(panel => panel.classList.remove('active'));
+            document.getElementById(mode + '-panel').classList.add('active');
+            
+            if (mode === 'realtime') { 
+                if (!pollingInterval) { fetchRealtimeData(); pollingInterval = setInterval(fetchRealtimeData, 2000); } 
+                // 🚨 修复：切换回实时面板时，强制重置图表尺寸
+                setTimeout(function() {
+                    rtPieChart.resize();
+                    rtBarChart.resize();
+                }, 50);
+            } else { 
+                clearInterval(pollingInterval); pollingInterval = null; 
+                // 🚨 修复：切换到离线面板时，强制重置图表尺寸
+                setTimeout(function() {
+                    offPieChart.resize();
+                    offBarChart.resize();
+                }, 50);
+            }
+        }
+
+        function fetchRealtimeData() {
+            $.get('/api/dashboard_data', function(res) {
+                renderCharts(rtPieChart, rtBarChart, res.stats, 'Realtime');
+                var logDiv = $('#realtime-log');
+                
+                if(res.monitor_status === 'SAFE') {
+                    logDiv.html(`<div style="text-align: center; margin-top: 120px;">
+                        <div style="font-size: 60px; color: #10b981; text-shadow: 0 0 20px #10b981;">✅</div>
+                        <div style="font-size: 18px; color: #10b981; margin-top: 20px; letter-spacing: 2px;">SYSTEM SECURE</div>
+                        <div style="font-size: 13px; color: #6b7280; margin-top: 10px;">No DDoS Threats Detected in Current Flow</div>
+                    </div>`);
+                } 
+                else if(res.monitor_status === 'ALERT' && res.attacks.length > 0) {
+                    logDiv.html(''); 
+                    res.attacks.reverse().forEach(function(atk) {
+                        var levelClass = atk.level === 'Confirmed' ? 'level-Confirmed' : 'level-Suspected';
+                        var badgeHtml = atk.level === 'Confirmed' ? '<span class="badge badge-Confirmed">HIGH</span>' : '<span class="badge badge-Suspected">MID</span>';
+                        var html = `<div class="attack-item ${levelClass}">
+                            <span class="atk-type type-${atk.type}">[${atk.type}]</span>${badgeHtml}
+                            <span style="color:#6b7280; float:right;">${atk.time} | Conf: ${atk.confidence}</span><br>
+                            <span style="margin-top:5px; display:inline-block;">${atk.src} ➡️ ${atk.dst} | Proto: ${atk.proto} | Bytes: ${atk.bytes}</span>
+                        </div>`;
+                        logDiv.prepend(html);
+                    });
+                } 
+                else {
+                    logDiv.html(`<div style="color: #6b7280; text-align: center; margin-top: 100px;">Waiting for NetFlow Stream...</div>`);
+                }
+            });
+        }
+
+        $('#upload-form').on('submit', function(e) {
+            e.preventDefault(); switchTab('offline', document.querySelectorAll('.tab-btn')[1]);
+            $.ajax({
+                url: '/api/upload_csv', data: new FormData(this), processData: false, contentType: false, type: 'POST',
+                success: function(res) {
+                    var html = `✅ Scan Complete! Total: ${res.total} flows<br>`;
+                    for(var key in res.stats) { html += `[${key}]: ${res.stats[key]} | `; }
+                    $('#batch-result').html(html);
+                    renderCharts(offPieChart, offBarChart, res.stats, 'Offline ');
+                    
+                    // 🚨 修复：上传文件渲染完数据后，强制重置离线图表尺寸，确保撑满容器
+                    setTimeout(function() {
+                        offPieChart.resize();
+                        offBarChart.resize();
+                    }, 100);
+
+                    var offlineLogDiv = $('#offline-log'); offlineLogDiv.html('');
+                    if(res.attacks && res.attacks.length > 0) {
+                        res.attacks.forEach(function(atk) {
+                            var levelClass = atk.level === 'Confirmed' ? 'level-Confirmed' : 'level-Suspected';
+                            var badgeHtml = atk.level === 'Confirmed' ? '<span class="badge badge-Confirmed">HIGH</span>' : '<span class="badge badge-Suspected">MID</span>';
+                            offlineLogDiv.prepend(`<div class="attack-item ${levelClass}">
+                                <span class="atk-type type-${atk.type}">[${atk.type}]</span>${badgeHtml}
+                                <span style="color:#6b7280; float:right;">${atk.time} | Conf: ${atk.confidence}</span><br>
+                                <span style="margin-top:5px; display:inline-block;">${atk.src} ➡️ ${atk.dst} | Proto: ${atk.proto} | Bytes: ${atk.bytes}</span>
+                            </div>`);
+                        });
+                    } else { offlineLogDiv.html('<div style="color: #10b981; text-align: center; margin-top: 50px;">✅ No Threats Detected</div>'); }
+                }
+            });
+        });
+
+        // 🚨 修复：监听浏览器窗口大小变化，随时让图表自适应
+        window.addEventListener('resize', function() {
+            rtPieChart.resize();
+            rtBarChart.resize();
+            offPieChart.resize();
+            offBarChart.resize();
+        });
+
+        $(document).ready(function() { fetchRealtimeData(); pollingInterval = setInterval(fetchRealtimeData, 2000); });
+    </script>
+</body>
+</html>
